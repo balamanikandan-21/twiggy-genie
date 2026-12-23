@@ -67,6 +67,8 @@ export function restaurantView(r: Restaurant, user: User) {
 
 export interface SearchFilters {
   query?: string;
+  /** A restaurant the user named, e.g. "Meghana Foods 12". Matched on whole words of the name. */
+  restaurant_name?: string;
   cuisine?: string;
   city?: string;
   veg_only?: boolean;
@@ -95,6 +97,33 @@ export async function searchRestaurants(db: DB, user: User, f: SearchFilters) {
   for (const d of ds) byRestaurant.set(d.restaurantId, [...(byRestaurant.get(d.restaurantId) ?? []), d]);
 
   const notes: string[] = [];
+
+  // A named restaurant: match whole words of its name, so "Spice House 7" never
+  // turns into "any restaurant with a 7 in its name". If none matches in this
+  // city, say so plainly (and where it is, if elsewhere) instead of substituting.
+  let named: Set<string> | null = null;
+  if (f.restaurant_name?.trim()) {
+    const want = f.restaurant_name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const nameWords = (n: string) => new Set(n.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    const hits = rs.filter((r) => want.every((w) => nameWords(r.name).has(w)));
+    if (!hits.length) {
+      const elsewhere = await db.select({ name: restaurants.name, city: restaurants.city }).from(restaurants);
+      const other = elsewhere.filter((r) => r.city !== city && want.every((w) => nameWords(r.name).has(w)));
+      const similar = rs.filter((r) => want.some((w) => w.length > 2 && nameWords(r.name).has(w))).map((r) => r.name).slice(0, 5);
+      return {
+        city,
+        results: [],
+        notes: [
+          `No restaurant named "${f.restaurant_name}" delivers in ${city}.`,
+          ...(other.length ? [`${other.map((o) => `${o.name} is in ${o.city}`).join("; ")}.`] : []),
+          ...(similar.length ? [`Restaurants in ${city} with similar names: ${similar.join(", ")}.`] : []),
+          `Tell the user, and offer to search ${city} for what they want instead.`,
+        ],
+      };
+    }
+    named = new Set(hits.map((r) => r.id));
+  }
+
   // Mood words in the free-text query become structured filters.
   let q = words(f.query ?? "");
   if (q.some((w) => ["spicy", "hot", "fiery", "teekha"].includes(w)) && f.min_spice == null) f = { ...f, min_spice: 3 };
@@ -119,6 +148,7 @@ export async function searchRestaurants(db: DB, user: User, f: SearchFilters) {
   const results = [];
 
   for (const r of rs) {
+    if (named && !named.has(r.id)) continue;
     if (cuisine && !r.cuisine.toLowerCase().includes(cuisine)) continue;
     if (f.min_rating != null && r.rating < f.min_rating) continue;
     const rv = restaurantView(r, user);

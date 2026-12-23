@@ -202,7 +202,37 @@ export const orderItems = pgTable(
   (t) => [primaryKey({ columns: [t.orderId, t.dishId] })],
 );
 
+// ---------- Genie conversations ----------
+
+/**
+ * One Genie chat. History lives on the server (the browser sends only the new
+ * message), so a client cannot forge an earlier "preview" or "yes".
+ *   - modelMessages: exactly what the SDK returned (keeps Gemini thought signatures)
+ *   - uiMessages:    what the chat UI renders on reload
+ *   - constraints:   limits the user stated in chat ("no peanuts", "under 300"); only ever tightened
+ *   - pending:       the preview the user was last shown, which a "yes" may confirm
+ */
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title"),
+    turn: integer("turn").notNull().default(0),
+    modelMessages: jsonb("model_messages").notNull().default(sql`'[]'::jsonb`),
+    uiMessages: jsonb("ui_messages").notNull().default(sql`'[]'::jsonb`),
+    constraints: jsonb("constraints").notNull().default(sql`'{}'::jsonb`),
+    pending: jsonb("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("conversations_user_idx").on(t.userId, t.updatedAt)],
+);
+
 export type User = typeof users.$inferSelect;
+export type Conversation = typeof conversations.$inferSelect;
 export type Restaurant = typeof restaurants.$inferSelect;
 export type Dish = typeof dishes.$inferSelect;
 export type Diet = (typeof dietEnum.enumValues)[number];

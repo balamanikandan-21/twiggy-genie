@@ -11,11 +11,15 @@
     "migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
     "test": "vitest run",
-    "eval": "tsx scripts/eval.ts"
+    "eval": "tsx scripts/eval.ts",
+    "try": "tsx scripts/try-genie.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.148",
+    "@ai-sdk/provider": "^4.0.43",
     "@electric-sql/pglite": "^0.6.4",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "ai": "^7.1.18",
     "cors": "^2.8.6",
     "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",

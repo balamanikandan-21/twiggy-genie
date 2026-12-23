@@ -14,7 +14,8 @@ const OrderId = z.string().uuid().describe("order_id returned by place_order");
 export const EmptyInput = z.object({});
 
 export const SearchInput = z.object({
-  query: z.string().max(200).optional().describe("Free text matched against dish names and cuisines, e.g. 'paneer', 'biryani'. Words like 'spicy' or 'mild' become spice filters."),
+  query: z.string().max(200).optional().describe("Free text matched against dish names, cuisines and restaurant names, e.g. 'paneer', 'biryani'. Words like 'spicy' or 'mild' become spice filters. Use restaurant_name for a named restaurant."),
+  restaurant_name: z.string().max(80).optional().describe("A restaurant the user named, e.g. 'Meghana Foods 12'. If none has that name in the city, results are empty and notes say so."),
   cuisine: z.string().max(50).optional().describe("South Indian, North Indian, Chinese, Biryani, Street Food, Healthy, Seafood or Desserts"),
   city: z.string().max(60).optional().describe("Defaults to the user's city"),
   veg_only: z.boolean().optional(),

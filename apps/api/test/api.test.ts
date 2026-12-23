@@ -260,3 +260,17 @@ describe("tracking, cancellation and isolation", () => {
     expect(late.body.error.code).toBe("CANCEL_NOT_ALLOWED");
   });
 });
+
+describe("search by restaurant name", () => {
+  it("matches whole words of the name and says plainly when it does not exist", async () => {
+    const tk = await t.token({ diet: "nonveg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
+    const missing = await t.api().get("/api/restaurants").query({ restaurant_name: "Spice House 7" }).set(auth(tk));
+    expect(missing.status).toBe(200);
+    expect(missing.body.results).toEqual([]);
+    expect(missing.body.notes.join(" ")).toMatch(/No restaurant named "Spice House 7" delivers in Bengaluru/);
+
+    const hyd = await t.token({ diet: "nonveg", allergens: [], city: "Hyderabad", budget: 500 });
+    const found = await t.api().get("/api/restaurants").query({ restaurant_name: "spice house 64" }).set(auth(hyd));
+    expect(found.body.results.map((r: { id: string }) => r.id)).toEqual(["R064"]);
+  });
+});

@@ -34,6 +34,7 @@ export function requireUser(db: DB) {
 const bool = z.union([z.boolean(), z.enum(["true", "false", "1", "0"])]).transform((v) => v === true || v === "true" || v === "1");
 const SearchQuery = z.object({
   query: z.string().max(200).optional(),
+  restaurant_name: z.string().max(80).optional(),
   cuisine: z.string().max(50).optional(),
   city: z.string().max(60).optional(),
   veg_only: bool.optional(),
