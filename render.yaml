@@ -1,0 +1,27 @@
+# Render Blueprint: the Twiggy API service (REST + /mcp + Genie chat).
+# Create it in the Render dashboard: New -> Blueprint -> pick this repo.
+# Render asks once for the two `sync: false` values; they never live in git.
+services:
+  - type: web
+    runtime: node
+    name: twiggy-genie-api
+    plan: free # sleeps after 15 min idle (about 1 min cold start); "starter" stays awake
+    region: singapore # close to Neon's Singapore region and to users in India
+    buildCommand: npm ci
+    startCommand: npm run start -w apps/api
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "24.11.1"
+      - key: NODE_ENV
+        value: production
+      # Neon pooled connection string (Neon dashboard -> Connect -> Pooled connection).
+      - key: DATABASE_URL
+        sync: false
+      # Gemini API key for Genie (https://aistudio.google.com/apikey).
+      - key: GOOGLE_GENERATIVE_AI_API_KEY
+        sync: false
+      # Browser origins allowed to call the API. Tightened to the Vercel URL once the web app is live.
+      - key: CORS_ORIGINS
+        value: "*"

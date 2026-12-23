@@ -63,6 +63,23 @@ curl -s -X POST "$API_URL/api/eval/token" -H 'content-type: application/json' \
 
 Every call creates a fresh user with that profile and returns `{"token":"..."}`. Use the token as `Authorization: Bearer <token>` on `/mcp`.
 
+## Deployment
+
+| Piece | Where | Notes |
+|---|---|---|
+| API + `/mcp` + Genie | Render web service (`render.yaml`, Singapore) | `npm ci`, then `npm run start -w apps/api`; health check `/health` |
+| Database | Neon Postgres (Singapore) | migrations and the dataset import run automatically on first boot |
+| Web app | Vercel | *(Phase 7)* |
+
+To deploy your own copy:
+1. In Neon, create a project and copy the **pooled** connection string.
+2. In Render: **New → Blueprint**, pick this repo. Render reads `render.yaml` and asks for `DATABASE_URL` (the Neon string) and `GOOGLE_GENERATIVE_AI_API_KEY`. Nothing secret is stored in git.
+3. When the deploy is live, `GET https://<service>.onrender.com/health` returns `{"ok":true}`, and the database holds 120 restaurants and 3,000 dishes.
+
+The production database path (node-postgres pool, migrations, seed, the order transaction, MCP and Genie) was checked locally against a Postgres wire-protocol server before the first deploy.
+
+On Render's free plan the service sleeps after 15 idle minutes, and the first request after that takes about a minute.
+
 ## AI usage log
 
 | Date | Tool | Used for |
