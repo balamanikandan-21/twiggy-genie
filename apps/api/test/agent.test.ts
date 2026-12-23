@@ -14,7 +14,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.ts";
 import type { GenieDeps } from "../src/agent/genie.ts";
-import { decideMode, extractConstraints, isExplicitYes } from "../src/agent/intent.ts";
+import { chatDiet, decideMode, extractConstraints, isExplicitYes } from "../src/agent/intent.ts";
 import { errorCode, parseUIStream, type ParsedTurn } from "../src/agent/ui-stream.ts";
 import { createDb } from "../src/db/client.ts";
 import { DEFAULT_DATASET_DIR, seedCatalogue } from "../src/db/seed.ts";
@@ -33,7 +33,7 @@ describe("isExplicitYes", () => {
 describe("extractConstraints", () => {
   it("reads the brief's headline request", () => {
     const c = extractConstraints("order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian", 1);
-    expect(c).toEqual({ allergens: ["peanut"], diet: "veg", maxTotal: { amount: 300, turn: 1 }, maxEtaMinutes: 30 });
+    expect(c).toEqual({ allergens: ["peanut"], diet: "veg", turnDiet: { diet: "veg", turn: 1 }, maxTotal: { amount: 300, turn: 1 }, maxEtaMinutes: 30 });
   });
   it("only tightens: a later message cannot drop an allergen or relax the diet", () => {
     const first = extractConstraints("I'm jain, no dairy", 1);
@@ -44,7 +44,15 @@ describe("extractConstraints", () => {
   it("does not treat a wish for a dish as an allergy", () => {
     expect(extractConstraints("I want prawn curry", 1).allergens).toEqual([]);
     expect(extractConstraints("chinese food, I am allergic to soy", 1).allergens).toEqual(["soy"]);
-    expect(extractConstraints("jain food, gluten free", 1)).toMatchObject({ allergens: ["gluten"], diet: "jain" });
+    expect(extractConstraints("jain food, gluten free", 1)).toMatchObject({ allergens: ["gluten"], diet: null, turnDiet: { diet: "jain", turn: 1 } });
+  });
+  it("locks a diet only when the user states it about themselves", () => {
+    const first = extractConstraints("show me veg biryani", 1);
+    expect(chatDiet(first, 1)).toBe("veg"); // this request only
+    const second = extractConstraints("add a chicken 65 too", 2, first);
+    expect(chatDiet(second, 2)).toBeNull(); // a non-veg user is not stuck on veg
+    const stated = extractConstraints("I'm vegetarian, find me a biryani", 3, second);
+    expect(chatDiet(extractConstraints("now add a chicken 65", 4, stated), 4)).toBe("veg");
   });
   it("does not read minutes as rupees, or non-veg as veg", () => {
     expect(extractConstraints("under 30 minutes please", 1).maxTotal).toBeNull();
@@ -58,7 +66,7 @@ describe("decideMode", () => {
   it.each(["something nice", "make it two", "order something", "I'm hungry"])("asks on %s", (m) => {
     expect(decideMode(m, first)).toBe("clarify");
   });
-  it.each(["get me a light jain lunch", "paneer biryani", "surprise me", "chinese food"])("acts on %s", (m) => {
+  it.each(["get me a light jain lunch", "paneer biryani", "surprise me", "chinese food", "any dosa?", "where is my order?", "show me restaurants near me"])("acts on %s", (m) => {
     expect(decideMode(m, first)).toBe("act");
   });
   it("leaves later turns to the model", () => {
@@ -68,7 +76,7 @@ describe("decideMode", () => {
 
 // ------------------------------------------------------------ scripted model
 
-type Step = { tools?: Array<{ name: string; input?: Record<string, unknown> }>; text?: string };
+type Step = { tools?: Array<{ name: string; input?: Record<string, unknown> }>; text?: string; delayMs?: number };
 
 /** A mock model that plays queued steps, one per model call, and records what it was offered. */
 function scriptedModel() {
@@ -87,7 +95,7 @@ function scriptedModel() {
       if (s.text) chunks.push({ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: s.text }, { type: "text-end", id: "t" });
       for (const t of s.tools ?? []) chunks.push({ type: "tool-call", toolCallId: `call_${++n}`, toolName: t.name, input: JSON.stringify(t.input ?? {}) });
       chunks.push({ type: "finish", finishReason: { unified: s.tools?.length ? "tool-calls" : "stop", raw: undefined }, usage });
-      return { stream: simulateReadableStream({ chunks: chunks as never[] }) };
+      return { stream: simulateReadableStream({ chunks: chunks as never[], chunkDelayInMs: s.delayMs ?? 0 }) };
     },
   });
   return {
@@ -245,6 +253,41 @@ describe("Genie confirmation gate", () => {
   });
 });
 
+describe("Genie gate: stale yes and disconnects", () => {
+  it("does not let a yes several turns after the preview place the order", async () => {
+    const t = await token();
+    const d = await dish(sql`d.price < 400`);
+    ai.plan({ tools: [{ name: "add_to_cart", input: { dish_id: d.id } }] }, { tools: [{ name: "preview_order" }] }, { text: "Reply yes." });
+    const first = await chat(t, "order a biryani");
+    ai.plan({ text: "It is medium spicy." });
+    await chat(t, "is it spicy?", first.conversationId);
+    ai.plan({ tools: [{ name: "place_order", input: { confirmation_id: "x" } }] }, { text: "..." });
+    const r = await chat(t, "yes", first.conversationId);
+    expect(errorCode(call(r, "place_order")[0]!)).toBe("STALE_PREVIEW");
+    expect(await orderCount(t)).toBe(0);
+  });
+
+  it("finishes and unlocks a chat when the browser disconnects mid-reply", async () => {
+    const t = await token();
+    ai.plan({ text: "A long answer about biryani, streamed slowly word by word.", delayMs: 400 });
+    const ctrl = new AbortController();
+    const res = await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${t}` },
+      body: JSON.stringify({ message: "tell me about biryani" }),
+      signal: ctrl.signal,
+    });
+    const conversationId = res.headers.get("x-conversation-id")!;
+    ctrl.abort(); // the tab closes
+    await new Promise((ok) => setTimeout(ok, 5000));
+    ai.plan({ text: "Back again." });
+    const next = await chat(t, "show me biryani", conversationId);
+    expect(next.status).toBe(200);
+    const saved = (await (await fetch(`${base}/api/conversations/${conversationId}`, { headers: { Authorization: `Bearer ${t}` } })).json()) as { turn: number };
+    expect(saved.turn).toBe(2);
+  }, 20_000);
+});
+
 describe("Genie limits stated in chat", () => {
   it("blocks a dish with an allergen the user mentioned only in chat", async () => {
     const t = await token(); // profile: no allergens
@@ -291,5 +334,35 @@ describe("Genie conversations", () => {
   it("needs a token", async () => {
     const r = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "hi" }) });
     expect(r.status).toBe(401);
+  });
+});
+
+describe("model fallback", () => {
+  it("moves to the next model on a 503 and labels the reply with the model that answered", async () => {
+    const { APICallError, streamText } = await import("ai");
+    const { withFallback } = await import("../src/agent/model.ts");
+    const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } };
+    const overloaded = new MockLanguageModelV4({
+      modelId: "primary-model",
+      doStream: async () => {
+        throw new APICallError({ message: "high demand", url: "https://example.invalid", requestBodyValues: {}, statusCode: 503, isRetryable: true });
+      },
+    });
+    const backup = new MockLanguageModelV4({
+      modelId: "backup-model",
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "text-start", id: "t" },
+            { type: "text-delta", id: "t", delta: "hello" },
+            { type: "text-end", id: "t" },
+            { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+          ] as never[],
+        }),
+      }),
+    });
+    const r = streamText({ model: withFallback([overloaded, backup], 1000), prompt: "hi", maxRetries: 0 });
+    expect(await r.text).toBe("hello");
+    expect((await r.response).modelId).toBe("backup-model");
   });
 });

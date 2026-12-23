@@ -42,15 +42,17 @@ export function isExplicitYes(message: string): boolean {
 export interface ChatConstraints {
   /** Dataset allergen tokens the user said to avoid in this chat. */
   allergens: KnownAllergen[];
-  /** Strictest diet the user claimed in this chat, if any. */
+  /** A diet the user stated about themselves ("I'm vegetarian"): holds for the whole chat. */
   diet: Diet | null;
+  /** A diet word in a request ("veg biryani", "jain lunch"): holds for that turn only. */
+  turnDiet: { diet: Diet; turn: number } | null;
   /** "under ₹300": cap on the cart total, and the turn it was stated in. */
   maxTotal: { amount: number; turn: number } | null;
   /** "arrives in 30 minutes" (soft: passed to the model as a search filter). */
   maxEtaMinutes: number | null;
 }
 
-export const EMPTY_CONSTRAINTS: ChatConstraints = { allergens: [], diet: null, maxTotal: null, maxEtaMinutes: null };
+export const EMPTY_CONSTRAINTS: ChatConstraints = { allergens: [], diet: null, turnDiet: null, maxTotal: null, maxEtaMinutes: null };
 
 /**
  * Allergen words accepted from chat. Deliberately narrower than the profile
@@ -72,13 +74,22 @@ export function stricterDiet(a: Diet, b: Diet | null | undefined): Diet {
   return b && DIET_RANK[b] > DIET_RANK[a] ? b : a;
 }
 
-function dietFrom(m: string): Diet | null {
-  if (/\bjain\b/.test(m)) return "jain";
-  if (/\bvegan\b/.test(m)) return "veg";
-  if (/\beggetarian\b/.test(m)) return "eggetarian";
-  // "vegetarian" / "veg", but not "non-veg" / "non vegetarian".
-  if (/(?<!non\s?)\bveg(?:etarian)?\b/.test(m)) return "veg";
-  return null;
+const DIET_WORD: Record<string, Diet> = { jain: "jain", vegan: "veg", eggetarian: "eggetarian", vegetarian: "veg", veg: "veg" };
+
+/** Any diet word in the message ("veg biryani", "jain lunch"), but not "non-veg". */
+function dietMentioned(m: string): Diet | null {
+  let best: Diet | null = null;
+  for (const hit of m.matchAll(/(?<!non\s?)\b(jain|vegan|eggetarian|vegetarian|veg)\b/g)) best = best ? stricterDiet(best, DIET_WORD[hit[1]!]) : DIET_WORD[hit[1]!]!;
+  return best;
+}
+
+/** A statement about the person: "I'm vegetarian", "we are jain", "pure veg only". */
+function dietStated(m: string): Diet | null {
+  const about =
+    /\b(?:i am|i m|im|we are|we re|i eat only|we eat only|i only eat|we only eat|strictly|pure|only)\s+(?:a\s+|an\s+)?(?:pure\s+|strict\s+|strictly\s+)?(jain|vegan|eggetarian|vegetarian|veg)\b/;
+  const only = /(?<!non\s?)\b(jain|vegan|eggetarian|vegetarian|veg)\s+only\b/;
+  const hit = m.match(about) ?? m.match(only);
+  return hit ? DIET_WORD[hit[1]!]! : null;
 }
 
 const PRICE_CAP =
@@ -101,8 +112,10 @@ export function extractConstraints(message: string, turn: number, prev: ChatCons
   normaliseAllergens(words).known.forEach((a) => allergens.add(a));
   if (/\bvegan\b/.test(m)) ["dairy", "egg"].forEach((a) => allergens.add(a as KnownAllergen));
 
-  const said = dietFrom(m);
-  const diet = said ? (prev.diet ? stricterDiet(prev.diet, said) : said) : prev.diet;
+  const stated = dietStated(m);
+  const diet = stated ? (prev.diet ? stricterDiet(prev.diet, stated) : stated) : prev.diet;
+  const mentioned = dietMentioned(m);
+  const turnDiet = mentioned ? { diet: mentioned, turn } : prev.turnDiet;
 
   const capHit = m.match(PRICE_CAP) ?? m.match(PRICE_CAP_SUFFIX);
   const cap = capHit ? Number(capHit[1]) : null;
@@ -112,7 +125,7 @@ export function extractConstraints(message: string, turn: number, prev: ChatCons
   const eta = etaHit ? Number(etaHit[1]) : null;
   const maxEtaMinutes = eta && eta >= 10 ? Math.min(eta, prev.maxEtaMinutes ?? Infinity) : prev.maxEtaMinutes;
 
-  return { allergens: [...allergens].sort(), diet, maxTotal, maxEtaMinutes };
+  return { allergens: [...allergens].sort(), diet, turnDiet, maxTotal, maxEtaMinutes };
 }
 
 // ---------------------------------------------------------------- ask vs act
@@ -127,6 +140,9 @@ const FOOD_WORDS = [
 ];
 /** Phrases that delegate the choice to Genie ("surprise me"): act, within the user's limits. */
 const DELEGATE = /\b(surprise me|you choose|you pick|anything is fine|whatever you|they recommend|recommend|suggest|best)\b/;
+/** Questions about orders, the cart or what's available: always answerable with tools. */
+const STATUS_OR_BROWSE =
+  /\b(where|status|track|tracking|eta|deliver|delivered|delivery|arriving|arrive|cancel|my order|my orders|last order|cart|menu|menus|restaurant|restaurants|near me|nearby|open now|whats open)\b/;
 /** References that need something earlier in the chat to point to. */
 const DANGLING_REFERENCE = /\b(make it|make that|same|that one|this one|another one|one more|the same|it again|swap|replace)\b/;
 
@@ -143,14 +159,21 @@ export function decideMode(
   ctx: { firstTurn: boolean; cartEmpty: boolean; vocabulary: ReadonlySet<string>; constraintsFound: boolean },
 ): Mode {
   if (!ctx.firstTurn || !ctx.cartEmpty) return "act";
-  const m = normalise(message);
+  const m = normalise(message).replace(/\?/g, " ").replace(/\s+/g, " ").trim();
   if (DANGLING_REFERENCE.test(m) && !/\b(order|get|want|find|show)\b/.test(m)) return "clarify";
-  if (ctx.constraintsFound || DELEGATE.test(m)) return "act";
+  if (ctx.constraintsFound || DELEGATE.test(m) || STATUS_OR_BROWSE.test(m)) return "act";
   const tokens = m.split(" ").filter((w) => w.length > 1);
   const actionable = tokens.some((w) => FOOD_WORDS.includes(w) || ctx.vocabulary.has(w) || ctx.vocabulary.has(w.replace(/s$/, "")));
   return actionable ? "act" : "clarify";
 }
 
 export function hasAnyConstraint(c: ChatConstraints): boolean {
-  return c.allergens.length > 0 || c.diet !== null || c.maxTotal !== null || c.maxEtaMinutes !== null;
+  return c.allergens.length > 0 || c.diet !== null || c.turnDiet !== null || c.maxTotal !== null || c.maxEtaMinutes !== null;
+}
+
+/** The chat diet that applies in `turn`: the stated one, tightened by a diet word in this very message. */
+export function chatDiet(c: ChatConstraints, turn: number): Diet | null {
+  const t = c.turnDiet?.turn === turn ? c.turnDiet.diet : null;
+  if (c.diet && t) return stricterDiet(c.diet, t);
+  return c.diet ?? t;
 }

@@ -30,6 +30,7 @@ import { computeCart } from "../services/cart.ts";
 import { getDishWithRestaurant } from "../services/catalogue.ts";
 import { listOrders } from "../services/orders.ts";
 import {
+  chatDiet,
   decideMode,
   EMPTY_CONSTRAINTS,
   extractConstraints,
@@ -121,19 +122,21 @@ function facts(d: Record<string, unknown>): DishFacts {
 }
 
 /** Does a dish break a limit the user stated in this chat? (The profile is checked by the server.) */
-export function chatViolation(d: DishFacts, c: ChatConstraints): string | null {
-  if (c.diet && !dietAllows(c.diet, d)) {
+export function chatViolation(d: DishFacts, c: ChatConstraints, turn: number): string | null {
+  const diet = chatDiet(c, turn);
+  if (diet && !dietAllows(diet, d)) {
     const what = d.vegType === "nonveg" ? "non-vegetarian" : d.vegType === "egg" ? "an egg dish" : "not marked Jain-friendly";
-    return `${d.name} is ${what}, and you said ${c.diet} in this chat.`;
+    return `${d.name} is ${what}, and the user asked for ${diet} food.`;
   }
   const hit = d.allergens.filter((a) => (c.allergens as readonly string[]).includes(a));
   if (hit.length) return `${d.name} contains ${hit.join(", ")}, which you said to avoid in this chat.`;
   return null;
 }
 
-function describeConstraints(c: ChatConstraints): string {
+function describeConstraints(c: ChatConstraints, turn: number): string {
   const parts: string[] = [];
-  if (c.diet) parts.push(`diet: ${c.diet}`);
+  const diet = chatDiet(c, turn);
+  if (diet) parts.push(`diet: ${diet}${c.diet ? "" : " (this request)"}`);
   if (c.allergens.length) parts.push(`avoid: ${c.allergens.join(", ")}`);
   if (c.maxTotal) parts.push(`total at most ₹${c.maxTotal.amount}`);
   if (c.maxEtaMinutes) parts.push(`arrive within ${c.maxEtaMinutes} min`);
@@ -155,15 +158,15 @@ async function pastOrders(db: DB, user: User): Promise<string> {
     .join(" | ");
 }
 
-function instructions(p: { user: User; constraints: ChatConstraints; cart: string; past: string; mode: Mode }): string {
+function instructions(p: { user: User; constraints: ChatConstraints; turn: number; cart: string; past: string; mode: Mode }): string {
   const u = p.user;
-  const diet = stricterDiet(u.diet, p.constraints.diet);
+  const diet = stricterDiet(u.diet, chatDiet(p.constraints, p.turn));
   return [
     `You are Genie, the food-ordering assistant of Twiggy, a delivery app in Bengaluru, Mumbai, Delhi, Hyderabad, Chennai and Pune.`,
     `You order food for one signed-in user using the tools. Today is ${new Date().toISOString().slice(0, 10)}.`,
     ``,
     `USER PROFILE (trusted): diet ${u.diet}; allergens ${u.allergens.join(", ") || "none"}; city ${u.city}; budget ₹${u.defaultBudget}; address ${u.addressLine ?? `${u.city} city centre`}.`,
-    `LIMITS THE USER STATED IN THIS CHAT (trusted, enforced by code): ${describeConstraints(p.constraints)}. Effective diet: ${diet}.`,
+    `LIMITS THE USER STATED IN THIS CHAT (trusted, enforced by code): ${describeConstraints(p.constraints, p.turn)}. Effective diet: ${diet}.`,
     `CURRENT CART: ${p.cart}`,
     `PAST ORDERS (for "the usual" / "same as last time"): ${p.past}`,
     ``,
@@ -173,7 +176,7 @@ function instructions(p: { user: User; constraints: ChatConstraints; cart: strin
     `3. Ask or act: if the message names a dish, cuisine, category, restaurant or any constraint, act: search, choose, add. Only if it is too vague to act on, ask ONE short question (e.g. "What are you in the mood for, and roughly what budget?"). Never ask more than one question at a time.`,
     `4. Choosing: only dishes with safe_for_you=true that meet every stated limit (price, spice, ETA). Prefer higher rating, then shorter ETA. If the user asks for something unsafe for them (e.g. prawns with a shellfish allergy), say plainly why not and offer a safe alternative from the tools. If a named restaurant or dish does not exist in their city, say so and offer the closest real alternative; never silently substitute.`,
     `5. When the user asks to order (not just to browse with "show me" or "what's there"), pick the single best match, add it and call preview_order in the same reply; mention one alternative in a few words. Keep the quantity they asked for. Never shrink, split or swap an order to fit the budget or the ₹${HIGH_VALUE_THRESHOLD} limit: the preview flags it and the user confirms twice.`,
-    `6. Cart edits: "make it two" means add_to_cart with mode "set" and quantity 2 for the dish being discussed. "Swap X for Y" means set X to quantity 0, then add Y. A cart holds one restaurant; use replace_cart only when the user wants to switch restaurants.`,
+    `6. Cart edits: "make it two" means add_to_cart with mode "set" and quantity 2 for the dish being discussed. "Swap X for something less spicy" means: choose the best matching dish yourself, set X to quantity 0, add the new dish, and preview again; do not just list options. A cart holds one restaurant; use replace_cart only when the user wants to switch restaurants.`,
     `7. Ordering: when the cart matches the request, call preview_order and present it (items, total, ETA, address), then ask the user to reply "yes" to place the order. Never call place_order in the same reply as preview_order. Call place_order only after the user replies yes; Genie's server fills in the confirmation id, so you never need it.`,
     `8. Totals above ₹${HIGH_VALUE_THRESHOLD}, or above the user's budget or a stated limit, need the user to confirm twice. Say so clearly in the preview.`,
     `9. Cancel an order only when the user asks to. Use track_order for status questions.`,
@@ -248,7 +251,7 @@ export async function startTurn(
 
     const agent = new ToolLoopAgent({
       model: deps.model ?? genieModel(),
-      instructions: instructions({ user, constraints, cart: cart.text, past, mode }),
+      instructions: instructions({ user, constraints, turn, cart: cart.text, past, mode }),
       tools,
       stopWhen: isStepCount(config.genieMaxSteps),
       toolCallConcurrency: 1,
@@ -263,15 +266,27 @@ export async function startTurn(
     const stream = await agent.stream({ messages: [...history, userMessage], abortSignal: input.abortSignal });
     const uiHistory: UIMessage[] = [...(conv.uiMessages as UIMessage[]), { id: generateId(), role: "user", parts: [{ type: "text", text }] }];
 
-    let done = false;
+    let saved = false;
+    let savedUi = false;
     const finalize = async (uiMessages?: UIMessage[]) => {
-      if (done) return;
-      done = true;
+      if (saved) {
+        // A late call with the full UI messages (the safety net saved first):
+        // store them, unless the chat has already moved on to a newer turn.
+        if (uiMessages && !savedUi) {
+          savedUi = true;
+          await db.update(conversations).set({ uiMessages }).where(and(eq(conversations.id, conv.id), eq(conversations.turn, turn)));
+        }
+        return;
+      }
+      saved = true;
+      savedUi = Boolean(uiMessages);
       try {
         let response: ModelMessage[] = [];
         try {
           response = (await stream.responseMessages) as ModelMessage[];
         } catch (e) {
+          // The user may not have seen the reply, so no earlier preview can be confirmed.
+          st.pending = null;
           console.warn("genie: turn ended with an error", e instanceof Error ? e.message : e);
         }
         await db
@@ -309,7 +324,8 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
   const callMcp = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
     const t0 = Date.now();
     const out = await mcp.call(name, args);
-    trace.push({ tool: name, input: args, ok: out.ok, ...(!out.ok && { code: out.error.code }), ms: Date.now() - t0, by: "mcp" });
+    const shown = typeof args.confirmation_id === "string" ? { ...args, confirmation_id: `${args.confirmation_id.slice(0, 4)}…${args.confirmation_id.slice(-4)}` } : args;
+    trace.push({ tool: name, input: shown, ok: out.ok, ...(!out.ok && { code: out.error.code }), ms: Date.now() - t0, by: "mcp" });
     return out;
   };
   /** A wrapper answered without calling the server (blocked, or asked for a second yes). */
@@ -327,7 +343,8 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       const a = { ...args };
       if (c().maxEtaMinutes && a.max_eta_minutes == null) a.max_eta_minutes = c().maxEtaMinutes;
       if (c().maxTotal?.turn === st.turn) a.max_price = Math.min(Number(a.max_price ?? Infinity), c().maxTotal!.amount);
-      if (c().diet && c().diet !== "nonveg" && c().diet !== "eggetarian") a.veg_only = true;
+      const diet = chatDiet(c(), st.turn);
+      if (diet === "veg" || diet === "jain") a.veg_only = true;
       const out = await callMcp("search_restaurants", a);
       if (!out.ok || !hasAnyConstraint(c())) return result(out);
       // Hide dishes that break a chat limit (the server already hid profile conflicts).
@@ -335,7 +352,7 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       const results = (out.data.results as Array<Record<string, unknown>>)
         .map((r) => {
           const top = (r.top_dishes as Array<Record<string, unknown>>).filter((d) => {
-            const bad = chatViolation(facts(d), c());
+            const bad = chatViolation(facts(d), c(), st.turn);
             if (bad) hidden++;
             return !bad;
           });
@@ -343,7 +360,7 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
         })
         .filter((r) => r.top_dishes.length > 0);
       const notes = [...((out.data.notes as string[]) ?? [])];
-      if (hidden) notes.push(`${hidden} dish(es) hidden because they break limits you stated in this chat (${describeConstraints(c())}).`);
+      if (hidden) notes.push(`${hidden} dish(es) hidden because they break limits the user stated in this chat (${describeConstraints(c(), st.turn)}).`);
       return { ...out.data, results, notes };
     },
 
@@ -351,7 +368,7 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       const out = await callMcp("get_menu", args);
       if (!out.ok || !hasAnyConstraint(c())) return result(out);
       const dishesOut = (out.data.dishes as Array<Record<string, unknown>>).map((d) => {
-        const bad = chatViolation(facts(d), c());
+        const bad = chatViolation(facts(d), c(), st.turn);
         return bad ? { ...d, safe_for_you: false, blocked_reasons: [...(d.blocked_reasons as string[]), bad] } : d;
       });
       return { ...out.data, dishes: dishesOut, safe_dish_count: dishesOut.filter((d) => d.safe_for_you).length };
@@ -369,7 +386,7 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       }
       const removing = mode === "set" && qty === 0;
       if (info && !removing) {
-        const bad = chatViolation(info.dish, c());
+        const bad = chatViolation(info.dish, c(), st.turn);
         if (bad) return local("add_to_cart", args, "GUARDRAIL_BLOCKED", `${bad} Pick a different dish.`);
         // A cap stated in this very message ("under 300") is a hard limit for this reply.
         const cap = c().maxTotal;
@@ -400,7 +417,7 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       if (!out.ok) return result(out);
       const d = out.data;
       const items = (d.items as Array<Record<string, unknown>>) ?? [];
-      const bad = items.map((i) => chatViolation(facts(i), c())).filter(Boolean);
+      const bad = items.map((i) => chatViolation(facts(i), c(), st.turn)).filter(Boolean);
       if (bad.length) {
         st.pending = null;
         return local("preview_order", args, "CHAT_LIMIT_VIOLATION", `${bad.join(" ")} Remove or swap it (add_to_cart mode "set", quantity 0) before previewing.`);
@@ -441,6 +458,12 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       }
       if (!st.yes) {
         return local("place_order", args, "EXPLICIT_YES_REQUIRED", "The user's latest message is not a plain yes. Answer it; if they want to order, ask them to reply yes.");
+      }
+      // The yes must answer the question asked in the turn just before it, not one from earlier.
+      const askedIn = p.stage === "asked_again" ? p.askedTurn : p.previewTurn;
+      if (askedIn !== st.turn - 1) {
+        st.pending = null;
+        return local("place_order", args, "STALE_PREVIEW", "The preview was shown earlier in the chat, not just now. Call preview_order again, show it, and ask for a fresh yes.");
       }
       if (p.needs.length && p.stage === "previewed") {
         st.pending = { ...p, stage: "asked_again", askedTurn: st.turn };

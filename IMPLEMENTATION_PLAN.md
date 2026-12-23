@@ -58,7 +58,15 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [x] Untrusted text sanitised and fenced; injection tests (agent-level injection evals still to do)
 
 ### Phase 6: Genie agent
-- [ ] Multi-turn, ask-vs-act policy, preview + explicit "yes" gate enforced in code
+- [x] Genie as an MCP client of `/mcp` (user's own token), tools built from the live tool list
+- [x] Order gate in code: preview in the previous turn + plain "yes"; second yes above ₹2,000 / budget / stated limit; model never sees the id
+- [x] Chat-stated limits parsed in code, tighten-only, enforced in search, menu, cart and preview
+- [x] Ask-vs-act for first messages in code (no tools on vague requests)
+- [x] Server-side conversations, `POST /api/chat` streaming with per-user rate limit, disconnect-safe
+- [x] Gemini fallback chain with timeout and cooldown, usage per model
+- [x] `restaurant_name` search filter ("Spice House 7" → plainly not found)
+- [x] Tests: 52 agent tests with a scripted mock model; live multi-turn runs on Gemini
+- [ ] Shrink tool outputs sent to the model (a search step costs ~4k input tokens)
 
 ### Phase 7: Frontend
 - [ ] Auth pages, profile, chat with tool trace, live cart, confirmation, tracking

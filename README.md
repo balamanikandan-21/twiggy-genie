@@ -19,11 +19,11 @@ Only features that have been run and tested are marked done.
 | M1 Auth and profile | ✅ done, tested (local) |
 | M2 Commerce API | ✅ done, tested (local) |
 | M3 MCP server | ✅ done, tested with SDK client + MCP Inspector CLI (local; not yet deployed) |
-| M4 Genie agent | ⏳ |
-| M5 Guardrails in code | ✅ in the service layer, tested over REST and MCP; agent-level evals pending |
+| M4 Genie agent | 🟡 agent + `/api/chat` built; gate and parsing rules tested with a mock model; multi-turn checked live on Gemini; web UI pending |
+| M5 Guardrails in code | ✅ service layer (REST + MCP) and Genie wrappers (chat-stated limits); agent-level evals pending |
 | M6 Evals | ⏳ |
-| G1 Streaming + tool trace | ⏳ |
-| G2 Preference memory | ⏳ |
+| G1 Streaming + tool trace | 🟡 streamed with trace metadata from `/api/chat`; UI pending |
+| G2 Preference memory | 🟡 past orders are given to the agent each turn; not yet evaluated |
 | G3 Live tracking | ⏳ |
 
 ## Repository layout

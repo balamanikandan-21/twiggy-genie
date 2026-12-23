@@ -42,32 +42,36 @@ export function chatRouter(deps: GenieDeps) {
     const body = ChatBody.parse(req.body);
     if (!deps.model && !hasGeminiKey()) throw new AppError("AGENT_UNAVAILABLE", "Genie is not configured on this server (no Gemini key).", 503);
 
-    const abort = new AbortController();
-    res.on("close", () => {
-      if (!res.writableFinished) abort.abort();
-    });
-
+    // No abort on client disconnect: the turn runs to completion on the server
+    // and is saved, so a closed tab never leaves a half-finished, locked chat.
     const started = Date.now();
     const turn = await startTurn(deps, {
       user: req.user!,
       token: bearer(req)!,
       conversationId: body.conversation_id,
       text: body.message,
-      abortSignal: abort.signal,
     });
 
-    let servedBy: string | undefined;
+    const usageByModel: Record<string, { input_tokens: number; output_tokens: number; steps: number }> = {};
     turn.stream.pipeUIMessageStreamToResponse(res, {
       originalMessages: turn.uiHistory,
       headers: { "X-Conversation-Id": turn.conversationId },
       messageMetadata: ({ part }) => {
-        if (part.type === "finish-step") servedBy = part.response?.modelId ?? servedBy;
+        if (part.type === "finish-step") {
+          const id = part.response?.modelId ?? "unknown";
+          const u = (usageByModel[id] ??= { input_tokens: 0, output_tokens: 0, steps: 0 });
+          u.input_tokens += part.usage.inputTokens ?? 0;
+          u.output_tokens += part.usage.outputTokens ?? 0;
+          u.steps += 1;
+        }
         if (part.type === "start") return { conversation_id: turn.conversationId, turn: turn.turn, mode: turn.mode };
         if (part.type === "finish") {
+          const models = Object.keys(usageByModel);
           return {
             conversation_id: turn.conversationId,
-            model: servedBy,
+            model: models.length === 1 ? models[0] : models.join(" + "),
             usage: { input_tokens: part.totalUsage.inputTokens ?? 0, output_tokens: part.totalUsage.outputTokens ?? 0 },
+            usage_by_model: usageByModel,
             tool_calls: turn.trace.length,
             trace: turn.trace,
             latency_ms: Date.now() - started,
@@ -79,10 +83,15 @@ export function chatRouter(deps: GenieDeps) {
         await turn.finalize(messages);
       },
       onError: (e) => {
-        console.error("genie stream error", e);
-        void turn.finalize();
+        console.error("genie stream error", e instanceof Error ? e.message : e);
         return "Genie hit a problem answering that. Please try again in a moment.";
       },
+    });
+    // Read the stream to the end even if the browser has gone, then make sure
+    // the turn is saved and the chat unlocked (finalize runs only once; normally
+    // onFinish above has already called it with the full UI messages).
+    void Promise.resolve(turn.stream.consumeStream({ onError: () => undefined })).finally(() => {
+      setTimeout(() => void turn.finalize(), 3000);
     });
   });
 
