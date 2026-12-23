@@ -4,6 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import { config } from "./config.ts";
 import type { DB } from "./db/client.ts";
+import { mountMcp } from "./mcp/server.ts";
 import { errorHandler, restRouter } from "./routes/rest.ts";
 
 export function createApp(db: DB, extra?: (app: express.Express) => void) {
@@ -21,6 +22,7 @@ export function createApp(db: DB, extra?: (app: express.Express) => void) {
 
   app.get("/health", (_req, res) => void res.json({ ok: true, service: "twiggy-api" }));
   app.use("/api", restRouter(db));
+  mountMcp(app, db);
   extra?.(app);
   app.use(errorHandler);
   return app;
