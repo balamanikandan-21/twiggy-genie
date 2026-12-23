@@ -1,4 +1,5 @@
 /** Usage: npm run seed [-- <dataset dir>]  (applies migrations first). */
+import "../src/env.ts";
 import { sql } from "drizzle-orm";
 import { getDb } from "../src/db/client.ts";
 import { DEFAULT_DATASET_DIR, seedCatalogue } from "../src/db/seed.ts";

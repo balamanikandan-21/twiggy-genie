@@ -1,3 +1,4 @@
+import "./env.ts";
 import { createApp } from "./app.ts";
 import { config } from "./config.ts";
 import { getDb } from "./db/client.ts";

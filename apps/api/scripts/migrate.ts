@@ -1,3 +1,4 @@
+import "../src/env.ts";
 import { getDb } from "../src/db/client.ts";
 
 const h = getDb();
