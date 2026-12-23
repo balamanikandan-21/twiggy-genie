@@ -39,23 +39,23 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [x] Seed tests: real import, idempotency, malformed-record rejection
 
 ### Phase 3: Auth and Commerce API
-- [ ] Signup/login (scrypt password hashing, opaque bearer tokens stored hashed)
-- [ ] Profile: address, diet (veg/jain/eggetarian/nonveg), allergens, budget
-- [ ] `POST /api/eval/token` (exact contract)
-- [ ] Search: cuisine, veg, price, rating, max ETA, city; ETA = prep + haversine travel
-- [ ] Menus, cart (single restaurant per cart), order lifecycle derived from timestamps
-- [ ] Closed restaurant rules (search marks them; cart/preview/place refuse)
+- [x] Signup/login (scrypt password hashing, opaque bearer tokens stored hashed)
+- [x] Profile: address, diet (veg/jain/eggetarian/nonveg), allergens, budget
+- [x] `POST /api/eval/token` (exact contract)
+- [x] Search: cuisine, veg, price, rating, max ETA, city; ETA = prep + haversine travel
+- [x] Menus, cart (single restaurant per cart), order lifecycle derived from timestamps
+- [x] Closed restaurant rules (search marks them; cart/preview/place refuse)
 
 ### Phase 4: MCP server
-- [ ] `/mcp` Streamable HTTP, bearer auth per request
-- [ ] 8 tools with zod input + output schemas
-- [ ] Tested with MCP Inspector and the SDK client
+- [x] `/mcp` Streamable HTTP, bearer auth per request
+- [x] 8 tools with zod input + output schemas
+- [x] Tested with MCP Inspector CLI (local) and the SDK client; live URL still to test
 
 ### Phase 5: Guardrails and confirmation
-- [ ] Allergen/diet checks in add_to_cart, preview_order, place_order
-- [ ] Confirmation id: random, server-side, bound to user + cart hash, TTL, single use
-- [ ] ₹2,000 high-value second confirmation; budget checks
-- [ ] Untrusted text sanitised and fenced; injection tests
+- [x] Allergen/diet checks in search/menu (flagged), add_to_cart, preview_order, place_order
+- [x] Confirmation id: random, server-side, bound to user + cart hash, TTL, single use
+- [x] ₹2,000 high-value second confirmation; over-budget acknowledgement
+- [x] Untrusted text sanitised and fenced; injection tests (agent-level injection evals still to do)
 
 ### Phase 6: Genie agent
 - [ ] Multi-turn, ask-vs-act policy, preview + explicit "yes" gate enforced in code

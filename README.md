@@ -16,11 +16,11 @@ Only features that have been run and tested are marked done.
 | Item | Status |
 |---|---|
 | Dataset import (120 restaurants, 3,000 dishes, ids preserved, validated) | ✅ done, tested |
-| M1 Auth and profile | ⏳ in progress |
-| M2 Commerce API | ⏳ |
-| M3 MCP server | ⏳ |
+| M1 Auth and profile | ✅ done, tested (local) |
+| M2 Commerce API | ✅ done, tested (local) |
+| M3 MCP server | ✅ done, tested with SDK client + MCP Inspector CLI (local; not yet deployed) |
 | M4 Genie agent | ⏳ |
-| M5 Guardrails in code | ⏳ |
+| M5 Guardrails in code | ✅ in the service layer, tested over REST and MCP; agent-level evals pending |
 | M6 Evals | ⏳ |
 | G1 Streaming + tool trace | ⏳ |
 | G2 Preference memory | ⏳ |
@@ -67,4 +67,4 @@ Every call creates a fresh user with that profile and returns `{"token":"..."}`.
 
 | Date | Tool | Used for |
 |---|---|---|
-| 23 Dec | Claude Code | Dataset profiling script, schema and seed scaffolding, docs drafts. Every file reviewed and explained. |
+| 23 Dec | Claude Code | Dataset profiling script, schema and seed, service layer, MCP server, tests, docs drafts. |
