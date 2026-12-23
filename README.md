@@ -1,0 +1,70 @@
+# Twiggy Genie
+
+Order food from any AI assistant over MCP. Built for India AI Open, Round 2, AI Engineer (Build).
+
+Three pieces, one rulebook:
+1. **Twiggy Commerce API**: restaurants, menus, carts, orders and an order-status simulator, seeded from the official dataset.
+2. **Twiggy MCP server**: remote (Streamable HTTP) at `/mcp`, bearer token per user, 8 tools.
+3. **Genie**: Twiggy's web agent with streaming chat, a visible tool trace and a live cart. It uses the same MCP tools.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the live checklist.
+
+## Feature status
+
+Only features that have been run and tested are marked done.
+
+| Item | Status |
+|---|---|
+| Dataset import (120 restaurants, 3,000 dishes, ids preserved, validated) | ✅ done, tested |
+| M1 Auth and profile | ⏳ in progress |
+| M2 Commerce API | ⏳ |
+| M3 MCP server | ⏳ |
+| M4 Genie agent | ⏳ |
+| M5 Guardrails in code | ⏳ |
+| M6 Evals | ⏳ |
+| G1 Streaming + tool trace | ⏳ |
+| G2 Preference memory | ⏳ |
+| G3 Live tracking | ⏳ |
+
+## Repository layout
+
+```
+apps/api     Express API + MCP server + Genie agent + evals (Render)
+apps/web     Next.js Genie UI (Vercel)
+data/        official dataset, unmodified
+```
+
+## Local setup
+
+Requires Node 24+. No Docker needed: local dev uses PGlite (embedded Postgres).
+
+```bash
+npm install
+```
+
+```bash
+cp .env.example apps/api/.env
+```
+
+```bash
+npm run seed
+```
+
+```bash
+npm test
+```
+
+## Getting a test token *(contract)*
+
+```bash
+curl -s -X POST "$API_URL/api/eval/token" -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+Every call creates a fresh user with that profile and returns `{"token":"..."}`. Use the token as `Authorization: Bearer <token>` on `/mcp`.
+
+## AI usage log
+
+| Date | Tool | Used for |
+|---|---|---|
+| 23 Dec | Claude Code | Dataset profiling script, schema and seed scaffolding, docs drafts. Every file reviewed and explained. |
