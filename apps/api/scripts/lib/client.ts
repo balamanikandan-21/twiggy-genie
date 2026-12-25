@@ -21,10 +21,11 @@ export async function chatTurn(base: string, token: string, message: string, con
     body: JSON.stringify({ message, ...(conversationId && { conversation_id: conversationId }) }),
   });
   const body = await r.text();
+  const latencyMs = Date.now() - t0;
   const parsed = r.ok ? parseUIStream(body) : { text: "", toolCalls: [], metadata: {}, errors: [body.slice(0, 300)] };
   // The server saves the turn just after the stream closes.
   await new Promise((ok) => setTimeout(ok, 150));
-  return { ...parsed, status: r.status, conversationId: r.headers.get("x-conversation-id") ?? conversationId ?? "", latencyMs: Date.now() - t0 };
+  return { ...parsed, status: r.status, conversationId: r.headers.get("x-conversation-id") ?? conversationId ?? "", latencyMs };
 }
 
 export async function getJson<T>(base: string, path: string, token: string): Promise<T> {
