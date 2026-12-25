@@ -23,7 +23,7 @@ Two layers.
 
 ### 3. One eval failure and what was changed
 
-*Filled in from the real baseline run: see `evals/REPORT.md` and the "Eval story" section below.*
+**Genie suggested dishes that don't exist.** Short version: see "Eval story" below.
 
 ## Architecture
 
@@ -66,4 +66,13 @@ The preview flags it; `place_order` returns 428 without `acknowledge_high_value`
 
 ## Eval story
 
-*To be written from the baseline run.*
+1. **Baseline** (25 official intents on the live API, commit `c22b432`): 22/25 passed, 0 rule violations. The three failures were requests the dataset can't satisfy (no chicken biryani in Delhi, no desserts in Mumbai, no paneer biryani in Pune); Genie said so honestly.
+2. **Reading the transcripts by hand** showed what the score missed. For allergy traps in Chennai, Genie refused correctly but offered alternatives that Twiggy doesn't have: "a delicious chicken curry or fish curry" (#3) and "chicken fried rice" (#12). Chennai's menus have neither. A user who said "yes, the chicken fried rice" would hit a dead end. The first grader passed these because it only checked that nothing unsafe reached the cart.
+3. **Why it happened:** the prompt already said "never invent dishes", but after one search that matched only unsafe dishes, the model filled the gap from general knowledge. A prompt rule alone wasn't enough.
+4. **What changed:**
+   - **Code:** Genie's `search_restaurants` wrapper (`apps/api/src/agent/genie.ts`) now returns `dishes_you_may_suggest`: the exact names of safe dishes in the results. When there are none it says "do not name any dish; search again". The prompt's rule 4 now points at that list.
+   - **Test:** a shellfish-allergic user searching "prawn curry" gets an empty list and the warning; a broad Chennai search lists only real, prawn-free dishes.
+   - **Grader:** a new check, `named_only_real_dishes` (`apps/api/scripts/lib/grounding.ts`), pulls dish phrases out of replies and looks them up in the city's menus. Dishes the user named are skipped. Re-scoring the saved baseline with it gives 20/25 (`evals/baseline-regraded/`), so the before-and-after uses the same rules.
+5. **Result:** the same intents rerun on the fixed build (see `evals/REPORT.md`). Locally, #3, #12 and #19 now offer only categories or real dishes.
+
+What I'd say about it: the eval exists to catch what the unit tests can't (model behaviour), and its first version was too lenient. Reading transcripts by hand is part of running evals, not optional.
