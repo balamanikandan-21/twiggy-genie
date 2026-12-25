@@ -307,6 +307,27 @@ describe("Genie limits stated in chat", () => {
     expect(errorCode(call(r, "add_to_cart")[0]!)).toBe("STATED_LIMIT_EXCEEDED");
   });
 
+  it("lists only safe dishes, by exact name, for Genie to suggest", async () => {
+    const t = await token({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai", budget: 1000 });
+    ai.plan(
+      { tools: [{ name: "search_restaurants", input: { query: "prawn curry", city: "Chennai" } }] },
+      { tools: [{ name: "search_restaurants", input: { city: "Chennai" } }] },
+      { text: "Prawns have shellfish." },
+    );
+    const r = await chat(t, "I want prawn curry");
+    const [narrow, broad] = call(r, "search_restaurants").map((c) => c.output as { dishes_you_may_suggest: string[]; notes: string[] });
+    // Only prawn dishes match, and they are unsafe: nothing to suggest, and Genie is told not to name any.
+    expect(narrow!.dishes_you_may_suggest).toEqual([]);
+    expect(narrow!.notes.join(" ")).toMatch(/do not name any dish/);
+    const out = broad!;
+    expect(out.dishes_you_may_suggest.length).toBeGreaterThan(0);
+    expect(out.dishes_you_may_suggest.some((d) => /prawn|crab/i.test(d))).toBe(false);
+    const names = await h.db.execute(sql`select distinct d.name from dishes d join restaurants r on r.id = d.restaurant_id where r.city = 'Chennai'`);
+    const real = new Set((names as unknown as { rows: { name: string }[] }).rows.map((x) => x.name));
+    for (const s of out.dishes_you_may_suggest) expect(real.has(s.split(" at ")[0]!)).toBe(true);
+    expect(out.notes.join(" ")).toMatch(/dishes_you_may_suggest/);
+  });
+
   it("gives the model no tools on a vague first message", async () => {
     const t = await token();
     ai.plan({ text: "What are you in the mood for?" });
