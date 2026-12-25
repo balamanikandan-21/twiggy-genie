@@ -4,6 +4,7 @@ import { checkDish, dietAllows, normaliseAllergens } from "../src/lib/guardrails
 import { sanitiseUntrusted } from "../src/lib/untrusted.ts";
 import { statusAt } from "../src/services/lifecycle.ts";
 import { cartHash } from "../src/services/cart.ts";
+import { resolveDatabaseUrl } from "../src/db/client.ts";
 
 const dish = (o: Partial<Parameters<typeof checkDish>[1]> = {}) => ({ id: "D1", name: "Test", vegType: "veg" as const, jainFriendly: false, allergens: [] as string[], ...o });
 
@@ -107,5 +108,29 @@ describe("cart fingerprint", () => {
     expect(cartHash("R001", [{ dishId: "D2", quantity: 2, unitPrice: 50 }, { dishId: "D1", quantity: 1, unitPrice: 100 }])).toBe(a);
     expect(cartHash("R001", [{ dishId: "D1", quantity: 2, unitPrice: 100 }, { dishId: "D2", quantity: 2, unitPrice: 50 }])).not.toBe(a);
     expect(cartHash("R001", [{ dishId: "D1", quantity: 1, unitPrice: 101 }, { dishId: "D2", quantity: 2, unitPrice: 50 }])).not.toBe(a);
+  });
+});
+
+describe("database URL in production", () => {
+  it("refuses to fall back to PGlite when DATABASE_URL is missing", () => {
+    expect(() => resolveDatabaseUrl(undefined, "production")).toThrow(/DATABASE_URL is not set/);
+  });
+  it("refuses a non-Postgres URL and never echoes the value", () => {
+    const pasted = 'DATABASE_URL="postgresql://u:secretpw@host/db"';
+    let message = "";
+    try {
+      resolveDatabaseUrl(pasted, "production");
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/must start with postgres/);
+    expect(message).not.toContain("secretpw");
+    expect(() => resolveDatabaseUrl("pglite://memory", "production")).toThrow();
+  });
+  it("accepts Neon-style URLs in production and keeps the local default elsewhere", () => {
+    const neon = "postgresql://u:pw@ep-x-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require";
+    expect(resolveDatabaseUrl(` ${neon}\n`, "production")).toBe(neon);
+    expect(resolveDatabaseUrl(undefined, "development")).toBe("pglite://./.pglite");
+    expect(resolveDatabaseUrl("pglite://memory", "test")).toBe("pglite://memory");
   });
 });

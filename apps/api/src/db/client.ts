@@ -27,7 +27,36 @@ export interface DbHandle {
   close(): Promise<void>;
 }
 
-export function createDb(url = process.env.DATABASE_URL ?? "pglite://./.pglite"): DbHandle {
+/**
+ * Which database to open. In production only a real Postgres URL is accepted:
+ * the embedded PGlite needs over 1 GB of memory to start, which crashes a
+ * 512 MB instance with an "out of memory" kill and no useful error. Failing
+ * here prints a clear message instead. The message never includes the URL,
+ * because a real one carries the database password.
+ */
+export function resolveDatabaseUrl(
+  url = process.env.DATABASE_URL,
+  env = process.env.NODE_ENV,
+): string {
+  if (env === "production") {
+    if (!url) {
+      throw new Error(
+        "DATABASE_URL is not set. In production it must be a postgres:// connection string " +
+          "(for example Neon's pooled string); the embedded PGlite database is for local development only.",
+      );
+    }
+    if (!/^postgres(ql)?:\/\//.test(url.trim())) {
+      throw new Error(
+        "DATABASE_URL must start with postgres:// or postgresql:// in production " +
+          "(check for a pasted 'DATABASE_URL=' prefix or quotes).",
+      );
+    }
+    return url.trim();
+  }
+  return url ?? "pglite://./.pglite";
+}
+
+export function createDb(url = resolveDatabaseUrl()): DbHandle {
   if (url.startsWith("pglite://")) {
     const target = url.slice("pglite://".length);
     const client = target === "memory" ? new PGlite() : new PGlite(target);
