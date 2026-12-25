@@ -11,6 +11,15 @@ services:
     startCommand: npm run start -w apps/api
     healthCheckPath: /health
     autoDeployTrigger: commit
+    # Redeploy only when something the API uses changes (web-only commits skip it).
+    buildFilter:
+      paths:
+        - apps/api/**
+        - data/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+        - .node-version
     envVars:
       - key: NODE_VERSION
         value: "24.11.1"
