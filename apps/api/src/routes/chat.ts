@@ -12,6 +12,7 @@ import { desc, eq } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
+import { createIdGenerator } from "ai";
 import { startTurn, loadConversation, type GenieDeps } from "../agent/genie.ts";
 import { hasGeminiKey } from "../agent/model.ts";
 import { config } from "../config.ts";
@@ -23,6 +24,8 @@ const ChatBody = z.object({
   conversation_id: z.string().uuid().optional(),
   message: z.string().trim().min(1, "Say something").max(1000),
 });
+
+const newMessageId = createIdGenerator({ prefix: "msg", size: 16 });
 
 export function chatRouter(deps: GenieDeps) {
   const { db } = deps;
@@ -55,6 +58,9 @@ export function chatRouter(deps: GenieDeps) {
     const usageByModel: Record<string, { input_tokens: number; output_tokens: number; steps: number }> = {};
     turn.stream.pipeUIMessageStreamToResponse(res, {
       originalMessages: turn.uiHistory,
+      // Saved chats need a real id on each reply; without one every assistant
+      // message is stored with id "" and the web UI cannot tell them apart.
+      generateMessageId: newMessageId,
       headers: { "X-Conversation-Id": turn.conversationId },
       messageMetadata: ({ part }) => {
         if (part.type === "finish-step") {

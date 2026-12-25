@@ -331,6 +331,21 @@ describe("Genie conversations", () => {
     expect((list as { error: { code: string } }).error.code).toBe("NOT_FOUND");
   });
 
+  it("saves every message with its own id, so a reloaded chat renders each reply", async () => {
+    const t = await token();
+    ai.plan({ text: "What would you like?" });
+    const first = await chat(t, "order a biryani");
+    ai.plan({ text: "Sure." });
+    await chat(t, "something mild", first.conversationId);
+    const saved = (await (await fetch(`${base}/api/conversations/${first.conversationId}`, { headers: { Authorization: `Bearer ${t}` } })).json()) as {
+      messages: { id: string; role: string }[];
+    };
+    expect(saved.messages.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    const ids = saved.messages.map((m) => m.id);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("needs a token", async () => {
     const r = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "hi" }) });
     expect(r.status).toBe(401);
