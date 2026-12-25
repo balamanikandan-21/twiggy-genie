@@ -76,7 +76,7 @@ describe("decideMode", () => {
 
 // ------------------------------------------------------------ scripted model
 
-type Step = { tools?: Array<{ name: string; input?: Record<string, unknown> }>; text?: string; delayMs?: number };
+type Step = { tools?: Array<{ name: string; input?: Record<string, unknown> }>; text?: string; delayMs?: number; failMidStream?: boolean };
 
 /** A mock model that plays queued steps, one per model call, and records what it was offered. */
 function scriptedModel() {
@@ -94,6 +94,19 @@ function scriptedModel() {
       const chunks: unknown[] = [];
       if (s.text) chunks.push({ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: s.text }, { type: "text-end", id: "t" });
       for (const t of s.tools ?? []) chunks.push({ type: "tool-call", toolCallId: `call_${++n}`, toolName: t.name, input: JSON.stringify(t.input ?? {}) });
+      if (s.failMidStream) {
+        // Like Gemini stalling after it started answering (undici BodyTimeoutError).
+        const started = chunks.slice();
+        return {
+          stream: new ReadableStream({
+            async start(c) {
+              for (const ch of started) c.enqueue(ch as never);
+              await new Promise((ok) => setTimeout(ok, 20));
+              c.error(new Error("Failed to process successful response (Body Timeout Error)"));
+            },
+          }),
+        };
+      }
       chunks.push({ type: "finish", finishReason: { unified: s.tools?.length ? "tool-calls" : "stop", raw: undefined }, usage });
       return { stream: simulateReadableStream({ chunks: chunks as never[], chunkDelayInMs: s.delayMs ?? 0 }) };
     },
@@ -267,6 +280,20 @@ describe("Genie gate: stale yes and disconnects", () => {
     expect(await orderCount(t)).toBe(0);
   });
 
+  it("survives a model stream that dies mid-reply: no crash, chat unlocked, next turn works", async () => {
+    const t = await token();
+    ai.plan({ tools: [{ name: "view_cart" }] }, { text: "Here is", failMidStream: true });
+    const broken = await chat(t, "show my cart");
+    expect(broken.status).toBe(200);
+    expect(broken.errors.length).toBeGreaterThan(0);
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    ai.plan({ text: "Your cart is empty." });
+    const next = await chat(t, "show my cart", broken.conversationId);
+    expect(next.status).toBe(200);
+    expect(next.text).toContain("empty");
+  });
+
   it("finishes and unlocks a chat when the browser disconnects mid-reply", async () => {
     const t = await token();
     ai.plan({ text: "A long answer about biryani, streamed slowly word by word.", delayMs: 400 });
@@ -309,17 +336,13 @@ describe("Genie limits stated in chat", () => {
 
   it("lists only safe dishes, by exact name, for Genie to suggest", async () => {
     const t = await token({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai", budget: 1000 });
-    ai.plan(
-      { tools: [{ name: "search_restaurants", input: { query: "prawn curry", city: "Chennai" } }] },
-      { tools: [{ name: "search_restaurants", input: { city: "Chennai" } }] },
-      { text: "Prawns have shellfish." },
-    );
+    ai.plan({ tools: [{ name: "search_restaurants", input: { query: "prawn curry", city: "Chennai" } }] }, { text: "Prawns have shellfish." });
     const r = await chat(t, "I want prawn curry");
-    const [narrow, broad] = call(r, "search_restaurants").map((c) => c.output as { dishes_you_may_suggest: string[]; notes: string[] });
-    // Only prawn dishes match, and they are unsafe: nothing to suggest, and Genie is told not to name any.
-    expect(narrow!.dishes_you_may_suggest).toEqual([]);
-    expect(narrow!.notes.join(" ")).toMatch(/do not name any dish/);
-    const out = broad!;
+    // Only prawn dishes match the query and they are unsafe, so the wrapper widens
+    // the search itself and offers real, safe alternatives.
+    const out = call(r, "search_restaurants")[0]!.output as { dishes_you_may_suggest: string[]; notes: string[] };
+    expect(out.notes.join(" ")).toMatch(/wider search/);
+    expect((r.metadata.trace as Array<{ tool: string }>).filter((e) => e.tool === "search_restaurants").length).toBe(2);
     expect(out.dishes_you_may_suggest.length).toBeGreaterThan(0);
     expect(out.dishes_you_may_suggest.some((d) => /prawn|crab/i.test(d))).toBe(false);
     const names = await h.db.execute(sql`select distinct d.name from dishes d join restaurants r on r.id = d.restaurant_id where r.city = 'Chennai'`);

@@ -1,4 +1,10 @@
 import "./env.ts";
+
+// Backstop: one failed request must never take the whole API down. Log stray
+// rejections instead of letting Node exit (each route handles its own errors).
+process.on("unhandledRejection", (e) => {
+  console.error("unhandled rejection (kept running):", e instanceof Error ? `${e.name}: ${e.message}` : e);
+});
 import { createApp } from "./app.ts";
 import { config } from "./config.ts";
 import { getDb } from "./db/client.ts";

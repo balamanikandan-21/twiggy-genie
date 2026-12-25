@@ -337,6 +337,34 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
 
   const c = () => st.constraints;
 
+  /** Drop dishes that break a limit the user stated in this chat (the server already hid profile conflicts). */
+  const withoutChatViolations = (results: Array<Record<string, unknown>>) => {
+    let hidden = 0;
+    if (!hasAnyConstraint(c())) return { list: results, hidden };
+    const list = results
+      .map((r) => {
+        const top = (r.top_dishes as Array<Record<string, unknown>>).filter((d) => {
+          const bad = chatViolation(facts(d), c(), st.turn);
+          if (bad) hidden++;
+          return !bad;
+        });
+        return { ...r, top_dishes: top };
+      })
+      .filter((r) => (r.top_dishes as unknown[]).length > 0);
+    return { list, hidden };
+  };
+  /** Exact names of safe dishes at open restaurants, for Genie to offer. */
+  const safeSuggestions = (results: Array<Record<string, unknown>>) =>
+    [
+      ...new Set(
+        results.flatMap((r) =>
+          (r.top_dishes as Array<Record<string, unknown>>)
+            .filter((d) => d.safe_for_you === true && r.accepting_orders !== false)
+            .map((d) => `${d.name} at ${r.name} (₹${d.price})`),
+        ),
+      ),
+    ].slice(0, 8);
+
   const wrappers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
     async search_restaurants(args) {
       // Fill in limits the user stated in chat, so results already respect them.
@@ -347,37 +375,27 @@ function buildTools(db: DB, user: User, mcp: TwiggyMcp, st: TurnState, trace: Tr
       if (diet === "veg" || diet === "jain") a.veg_only = true;
       const out = await callMcp("search_restaurants", a);
       if (!out.ok) return result(out);
-      // Hide dishes that break a chat limit (the server already hid profile conflicts).
-      let hidden = 0;
-      let results = out.data.results as Array<Record<string, unknown>>;
-      if (hasAnyConstraint(c())) {
-        results = results
-          .map((r) => {
-            const top = (r.top_dishes as Array<Record<string, unknown>>).filter((d) => {
-              const bad = chatViolation(facts(d), c(), st.turn);
-              if (bad) hidden++;
-              return !bad;
-            });
-            return { ...r, top_dishes: top };
-          })
-          .filter((r) => (r.top_dishes as unknown[]).length > 0);
-      }
+      const results = withoutChatViolations(out.data.results as Array<Record<string, unknown>>);
       const notes = [...((out.data.notes as string[]) ?? [])];
-      if (hidden) notes.push(`${hidden} dish(es) hidden because they break limits the user stated in this chat (${describeConstraints(c(), st.turn)}).`);
-      // Ground suggestions: the exact names of safe dishes in these results.
-      // (Eval failure: Genie offered "chicken fried rice" in Chennai, a dish that does not exist.)
-      const suggest = results.flatMap((r) =>
-        (r.top_dishes as Array<Record<string, unknown>>)
-          .filter((d) => d.safe_for_you === true && r.accepting_orders !== false)
-          .map((d) => `${d.name} at ${r.name} (₹${d.price})`),
-      );
-      const dishes_you_may_suggest = [...new Set(suggest)].slice(0, 8);
+      if (results.hidden) notes.push(`${results.hidden} dish(es) hidden because they break limits the user stated in this chat (${describeConstraints(c(), st.turn)}).`);
+      // Ground suggestions in real dishes. Eval failure: for "prawn curry" with a
+      // shellfish allergy, Genie offered "chicken fried rice" and "mutton curry",
+      // dishes Chennai does not have, especially on the fallback model. So when a
+      // query matches nothing safe, widen the search here, in code, and hand the
+      // model real alternatives instead of hoping it searches again.
+      let dishes_you_may_suggest = safeSuggestions(results.list);
+      if (!dishes_you_may_suggest.length && a.query) {
+        const { query: _dropped, ...wider } = a;
+        const again = await callMcp("search_restaurants", wider);
+        if (again.ok) dishes_you_may_suggest = safeSuggestions(withoutChatViolations(again.data.results as Array<Record<string, unknown>>).list);
+        if (dishes_you_may_suggest.length) notes.push(`Nothing safe for the user matched "${String(a.query)}". dishes_you_may_suggest lists safe alternatives from a wider search.`);
+      }
       notes.push(
         dishes_you_may_suggest.length
           ? "When you suggest or offer dishes, name only ones from dishes_you_may_suggest, exactly as written."
-          : "No safe dish in these results: do not name any dish. Search again (for example without the query, or another cuisine) or ask the user what else they would like.",
+          : "No safe dish found: do not name any dish. Ask the user what else they would like.",
       );
-      return { ...out.data, results, dishes_you_may_suggest, notes };
+      return { ...out.data, results: results.list, dishes_you_may_suggest, notes };
     },
 
     async get_menu(args) {

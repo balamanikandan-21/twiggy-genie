@@ -12,7 +12,7 @@ import { desc, eq } from "drizzle-orm";
 import { Router, type Request } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { createIdGenerator } from "ai";
+import { createIdGenerator, JsonToSseTransformStream, UI_MESSAGE_STREAM_HEADERS } from "ai";
 import { startTurn, loadConversation, type GenieDeps } from "../agent/genie.ts";
 import { hasGeminiKey } from "../agent/model.ts";
 import { config } from "../config.ts";
@@ -26,6 +26,7 @@ const ChatBody = z.object({
 });
 
 const newMessageId = createIdGenerator({ prefix: "msg", size: 16 });
+const FRIENDLY_ERROR = "Genie hit a problem answering that. Please try again in a moment.";
 
 export function chatRouter(deps: GenieDeps) {
   const { db } = deps;
@@ -56,12 +57,11 @@ export function chatRouter(deps: GenieDeps) {
     });
 
     const usageByModel: Record<string, { input_tokens: number; output_tokens: number; steps: number }> = {};
-    turn.stream.pipeUIMessageStreamToResponse(res, {
+    const ui = turn.stream.toUIMessageStream({
       originalMessages: turn.uiHistory,
       // Saved chats need a real id on each reply; without one every assistant
       // message is stored with id "" and the web UI cannot tell them apart.
       generateMessageId: newMessageId,
-      headers: { "X-Conversation-Id": turn.conversationId },
       messageMetadata: ({ part }) => {
         if (part.type === "finish-step") {
           const id = part.response?.modelId ?? "unknown";
@@ -90,9 +90,32 @@ export function chatRouter(deps: GenieDeps) {
       },
       onError: (e) => {
         console.error("genie stream error", e instanceof Error ? e.message : e);
-        return "Genie hit a problem answering that. Please try again in a moment.";
+        return FRIENDLY_ERROR;
       },
     });
+    // Write the stream ourselves instead of pipeUIMessageStreamToResponse: when the
+    // model's response dies mid-stream (e.g. a Gemini body timeout), the SDK helper
+    // leaves a rejected promise unhandled, and Node exits, taking the API down for
+    // everyone. Here the failure is caught, the browser gets an error part, and the
+    // response ends cleanly.
+    res.on("error", () => undefined);
+    res.writeHead(200, { ...UI_MESSAGE_STREAM_HEADERS, "X-Conversation-Id": turn.conversationId });
+    const reader = ui.pipeThrough(new JsonToSseTransformStream()).getReader();
+    const writable = () => !res.writableEnded && !res.destroyed;
+    void (async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (writable()) res.write(value);
+        }
+      } catch (e) {
+        console.error("genie stream failed", e instanceof Error ? e.message : e);
+        if (writable()) res.write(`data: ${JSON.stringify({ type: "error", errorText: FRIENDLY_ERROR })}\n\n`);
+      } finally {
+        if (writable()) res.end();
+      }
+    })();
     // Read the stream to the end even if the browser has gone, then make sure
     // the turn is saved and the chat unlocked (finalize runs only once; normally
     // onFinish above has already called it with the full UI messages).
