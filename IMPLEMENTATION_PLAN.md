@@ -75,7 +75,13 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [ ] `npm run eval`: at least 25 intents; success, violations, tool calls, latency, cost; JSON + Markdown
 
 ### Phase 9: Deployment
-- [ ] Neon DB, Render API, Vercel web, MCP Inspector against the live URL
+- [x] Neon DB (Singapore, via Vercel's Neon integration), dataset imported on first boot
+- [x] Render API at https://twiggy-genie-api-ycxb.onrender.com, redeploys on push
+- [x] Production fails fast without a Postgres `DATABASE_URL` (was an out-of-memory crash)
+- [x] Live checks: eval token, order flow and confirmation guards, cross-user 404, MCP Inspector `tools/list` + call, two-turn Genie order
+- [ ] Vercel web app (after Phase 7), then tighten `CORS_ORIGINS` to its URL
+- [ ] Keep-alive or paid instance so graders don't hit a ~1 min cold start
+- [ ] Claude Desktop or Cursor against the live `/mcp`
 
 ### Phase 10: Docs and submission
 - [ ] README results, AI usage log, ARCHITECTURE diagrams, INTERVIEW_PREP.md
