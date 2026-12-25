@@ -7,7 +7,7 @@ Three pieces, one rulebook:
 2. **Twiggy MCP server**: remote (Streamable HTTP) at `/mcp`, bearer token per user, 8 tools.
 3. **Genie**: Twiggy's web agent with streaming chat, a visible tool trace and a live cart. It uses the same MCP tools.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the live checklist.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the live checklist and [INTERVIEW_PREP.md](INTERVIEW_PREP.md) for the walkthrough questions.
 
 **Live web app:** https://twiggy-genie-phi-self.vercel.app (Genie chat, live cart, order tracking). It also serves the graders' contract: `POST /api/eval/token` and `/mcp` there are forwarded unchanged to the API.
 
@@ -57,6 +57,11 @@ npm run seed
 ```bash
 npm test
 ```
+
+## Test logins
+
+- **Web app:** there is no shared demo account. Create one at https://twiggy-genie-phi-self.vercel.app/signup in about 20 seconds (use any well-formed email address; no email is sent). Your diet, allergies, city and budget there are what Genie enforces.
+- **MCP / API:** use a test token from the endpoint below. Each call creates a fresh user with the profile you send.
 
 ## Getting a test token *(contract)*
 
