@@ -9,7 +9,7 @@ Three pieces, one rulebook:
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the live checklist.
 
-**Live web app:** https://twiggy-genie.vercel.app (Genie chat, live cart, order tracking). It also serves the graders' contract: `POST /api/eval/token` and `/mcp` there are forwarded unchanged to the API.
+**Live web app:** https://twiggy-genie-phi-self.vercel.app (Genie chat, live cart, order tracking). It also serves the graders' contract: `POST /api/eval/token` and `/mcp` there are forwarded unchanged to the API.
 
 **API and MCP server:** https://twiggy-genie-api-ycxb.onrender.com (MCP endpoint: `/mcp`).
 
@@ -99,7 +99,7 @@ echo 'API_URL=http://localhost:8080' > apps/web/.env.local && npm run dev:web
 |---|---|---|
 | API + `/mcp` + Genie | Render web service (`render.yaml`, Singapore): https://twiggy-genie-api-ycxb.onrender.com | `npm ci`, then `npm run start -w apps/api`; health check `/health`; redeploys on every push to `main` |
 | Database | Neon Postgres (Singapore), created through Vercel's Neon integration | migrations and the dataset import run automatically on first boot |
-| Web app | Vercel: https://twiggy-genie.vercel.app (root `apps/web`) | Next.js 16. Forwards `/api/*` and `/mcp` to the API; keeps the browser's token in an httpOnly cookie |
+| Web app | Vercel: https://twiggy-genie-phi-self.vercel.app (root `apps/web`) | Next.js 16. Forwards `/api/*` and `/mcp` to the API; keeps the browser's token in an httpOnly cookie |
 
 To deploy your own copy:
 1. In Neon, create a project and copy the **pooled** connection string.

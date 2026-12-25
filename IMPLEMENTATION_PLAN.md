@@ -84,7 +84,7 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [x] Render API at https://twiggy-genie-api-ycxb.onrender.com, redeploys on push
 - [x] Production fails fast without a Postgres `DATABASE_URL` (was an out-of-memory crash)
 - [x] Live checks: eval token, order flow and confirmation guards, cross-user 404, MCP Inspector `tools/list` + call, two-turn Genie order
-- [x] Vercel web app at https://twiggy-genie.vercel.app; eval token and MCP Inspector checked through it
+- [x] Vercel web app at https://twiggy-genie-phi-self.vercel.app; eval token and MCP Inspector checked through it
 - CORS stays `*`: the API is bearer-only (no cookies), and browser MCP clients need it
 - [ ] Keep-alive or paid instance so graders don't hit a ~1 min cold start
 - [ ] Claude Desktop or Cursor against the live `/mcp`
