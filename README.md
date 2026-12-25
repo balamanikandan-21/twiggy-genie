@@ -9,7 +9,9 @@ Three pieces, one rulebook:
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the live checklist.
 
-**Live API and MCP server:** https://twiggy-genie-api-ycxb.onrender.com (MCP endpoint: `/mcp`). The web app is not deployed yet.
+**Live web app:** https://twiggy-genie.vercel.app (Genie chat, live cart, order tracking). It also serves the graders' contract: `POST /api/eval/token` and `/mcp` there are forwarded unchanged to the API.
+
+**API and MCP server:** https://twiggy-genie-api-ycxb.onrender.com (MCP endpoint: `/mcp`).
 
 ## Feature status
 
@@ -21,12 +23,12 @@ Only features that have been run and tested are marked done.
 | M1 Auth and profile | ✅ done, tested (local and live) |
 | M2 Commerce API | ✅ done, tested (local and live) |
 | M3 MCP server | ✅ done, tested with SDK client + MCP Inspector CLI, locally and on the live `/mcp` |
-| M4 Genie agent | 🟡 agent + `/api/chat` built; gate and parsing rules tested with a mock model; multi-turn checked on Gemini, locally and on the live server; web UI pending |
+| M4 Genie agent | ✅ agent + web UI; gate and parsing rules tested with a mock model; multi-turn checked on Gemini locally and live; preview → "yes" → order and the clarifying question checked in the browser |
 | M5 Guardrails in code | ✅ service layer (REST + MCP) and Genie wrappers (chat-stated limits); agent-level evals pending |
 | M6 Evals | ⏳ |
-| G1 Streaming + tool trace | 🟡 streamed with trace metadata from `/api/chat`; UI pending |
+| G1 Streaming + tool trace | ✅ streamed replies; each tool call shown with its inputs, result and any refusal code |
 | G2 Preference memory | 🟡 past orders are given to the agent each turn; not yet evaluated |
-| G3 Live tracking | ⏳ |
+| G3 Live tracking | 🟡 the order card in the chat and the order page update by themselves at each status change (they refetch when the API says the next change is due); not SSE |
 
 ## Repository layout
 
@@ -71,13 +73,33 @@ Try it with MCP Inspector (put the token in place of `<token>`):
 npx @modelcontextprotocol/inspector --cli https://twiggy-genie-api-ycxb.onrender.com/mcp --transport http --header "Authorization: Bearer <token>" --method tools/list
 ```
 
+## Web app
+
+`apps/web` is a Next.js app that the browser talks to exclusively:
+
+- **Screens:** landing, sign up, sign in, profile (diet, allergies, city, budget, address), Genie chat, orders and order tracking.
+- **Chat:** streaming replies; a trace of every tool call (inputs, result, refusal codes such as `GUARDRAIL_BLOCKED`); result cards for restaurants, the order preview and the live order; suggested prompts; saved chats in a sidebar.
+- **Cart panel:** updates as Genie's tools change the cart. Quantity and remove buttons call the API, which re-checks diet and allergens.
+- **Confirm bar:** appears only while the server holds a preview. Its button sends the chat message "yes", so ordering goes through the same code-level gate as typing it. If you edit the cart after the preview, it asks for a fresh preview instead.
+- **Security:** the API token stays in an httpOnly, SameSite=Lax cookie that page scripts cannot read. Cookie-authenticated writes from other sites are refused. Restaurant and model text is rendered as text, never HTML.
+
+Run it locally next to the API:
+
+```bash
+npm run dev:api
+```
+
+```bash
+echo 'API_URL=http://localhost:8080' > apps/web/.env.local && npm run dev:web
+```
+
 ## Deployment
 
 | Piece | Where | Notes |
 |---|---|---|
 | API + `/mcp` + Genie | Render web service (`render.yaml`, Singapore): https://twiggy-genie-api-ycxb.onrender.com | `npm ci`, then `npm run start -w apps/api`; health check `/health`; redeploys on every push to `main` |
 | Database | Neon Postgres (Singapore), created through Vercel's Neon integration | migrations and the dataset import run automatically on first boot |
-| Web app | Vercel | *(Phase 7)* |
+| Web app | Vercel: https://twiggy-genie.vercel.app (root `apps/web`) | Next.js 16. Forwards `/api/*` and `/mcp` to the API; keeps the browser's token in an httpOnly cookie |
 
 To deploy your own copy:
 1. In Neon, create a project and copy the **pooled** connection string.
@@ -98,4 +120,5 @@ On Render's free plan the service sleeps after 15 idle minutes, and the first re
 |---|---|---|
 | 23 Dec | Claude Code | Dataset profiling script, schema and seed, service layer, MCP server, tests, docs drafts. |
 | 23–24 Dec | Claude Code | Genie agent, order gate, model fallback, agent tests, Render blueprint. |
+| 25 Dec | Claude Code | Genie web app (Next.js): proxy and cookie sessions, chat with tool trace, cart panel, confirm bar, order tracking, profile; browser-tested locally. |
 | 25 Dec | Claude Code | Render + Neon deploy (driving the dashboards in Chrome; the user pasted every secret), out-of-memory diagnosis, production `DATABASE_URL` check, live smoke tests. |

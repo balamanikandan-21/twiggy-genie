@@ -69,7 +69,12 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [ ] Shrink tool outputs sent to the model (a search step costs ~4k input tokens)
 
 ### Phase 7: Frontend
-- [ ] Auth pages, profile, chat with tool trace, live cart, confirmation, tracking
+- [x] Next.js app on Vercel; `/api` and `/mcp` passthrough so the web host also serves the graders' contract
+- [x] httpOnly cookie sessions, CSRF check on cookie writes
+- [x] Auth pages, profile, chat with tool trace, result and preview cards, live cart, confirm bar, order tracking, orders list
+- [x] Browser-tested locally: sign-up, preview → yes → order, reload restores chat, clarify on a vague ask, phone layout
+- [x] Fix: saved assistant messages had id "" (now `generateMessageId`, with a test)
+- [ ] Live tracking over SSE (polling at `next_status_at` for now)
 
 ### Phase 8: Evals and tests
 - [ ] `npm run eval`: at least 25 intents; success, violations, tool calls, latency, cost; JSON + Markdown
@@ -79,7 +84,8 @@ Deadline: **Sun 27 Dec 2026, 11:59 PM IST**. This file is the living checklist. 
 - [x] Render API at https://twiggy-genie-api-ycxb.onrender.com, redeploys on push
 - [x] Production fails fast without a Postgres `DATABASE_URL` (was an out-of-memory crash)
 - [x] Live checks: eval token, order flow and confirmation guards, cross-user 404, MCP Inspector `tools/list` + call, two-turn Genie order
-- [ ] Vercel web app (after Phase 7), then tighten `CORS_ORIGINS` to its URL
+- [x] Vercel web app at https://twiggy-genie.vercel.app; eval token and MCP Inspector checked through it
+- CORS stays `*`: the API is bearer-only (no cookies), and browser MCP clients need it
 - [ ] Keep-alive or paid instance so graders don't hit a ~1 min cold start
 - [ ] Claude Desktop or Cursor against the live `/mcp`
 
