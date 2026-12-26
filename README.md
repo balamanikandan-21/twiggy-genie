@@ -82,7 +82,7 @@ npx @modelcontextprotocol/inspector --cli https://twiggy-genie-api-ycxb.onrender
 
 ## Connect an MCP client
 
-The MCP endpoint is Streamable HTTP with a bearer token: `https://twiggy-genie-api-ycxb.onrender.com/mcp` (or the same path on the web host, `https://twiggy-genie-phi-self.vercel.app/mcp`). Get a token as shown above. After 15 idle minutes the free Render instance sleeps, so the first call can take about a minute.
+The MCP endpoint is Streamable HTTP with a bearer token: `https://twiggy-genie-api-ycxb.onrender.com/mcp` (or the same path on the web host, `https://twiggy-genie-phi-self.vercel.app/mcp`). Get a token as shown above. A keep-alive job pings the API every 10 minutes, so it is normally awake; if it has slept anyway, the first call takes about a minute.
 
 **MCP Inspector (tested).** `npx @modelcontextprotocol/inspector` opens the UI. Choose transport *Streamable HTTP*, paste the URL, and add the header `Authorization` with the value `Bearer <token>`. The CLI command above lists the 8 tools; `--method tools/call --tool-name search_restaurants --tool-arg city=Bengaluru --tool-arg max_price=300` calls one.
 
@@ -185,7 +185,7 @@ In production the API refuses to start without a `postgres://` `DATABASE_URL` an
 
 Checked on the live service (25 Dec): health check, the eval-token contract, search with ETA, menu, cart, preview, order with the real confirmation id (placed), a forged id (403 `INVALID_CONFIRMATION`), a reused id (409 `CONFIRMATION_USED`), another user reading the order (404), track, cancel, no token (401), MCP Inspector `tools/list` (8 tools with output schemas) and a tool call, and a two-turn Genie chat that previewed and then placed an order after "yes".
 
-On Render's free plan the service sleeps after 15 idle minutes, and the first request after that takes about a minute.
+On Render's free plan the service sleeps after 15 idle minutes, and the first request after that takes about a minute. A scheduled GitHub Actions job (`.github/workflows/keep-alive.yml`) calls `/health` every 10 minutes to keep it awake. `/health` doesn't touch the database, so Neon still scales to zero, and one always-on service fits in Render's 750 free hours a month. GitHub can delay scheduled runs, so a rare cold start is still possible.
 
 ## AI usage log
 
